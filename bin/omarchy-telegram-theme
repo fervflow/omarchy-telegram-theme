@@ -41,6 +41,7 @@ PROG = "omarchy-telegram-theme"
 VERSION = "1.0.0"
 
 THEME_FILE_NAME = "Omarchy.tdesktop-palette"
+LAST_CONTRAST_FIXES: tuple[str, ...] = ()
 CONFIG_FILE_NAME = "config.json"
 
 # Telegram Desktop limits, from tdesktop/window/themes/window_theme.h.
@@ -196,6 +197,13 @@ def chroma(color: Color) -> float:
     return (a * a + b * b) ** 0.5
 
 
+def delta_e(first: Color, second: Color) -> float:
+    """CIELAB ΔE76: perceptual distance between two colours."""
+    l1, a1, b1 = lab(first)
+    l2, a2, b2 = lab(second)
+    return ((l1 - l2) ** 2 + (a1 - a2) ** 2 + (b1 - b2) ** 2) ** 0.5
+
+
 def hsl(color: Color) -> tuple[float, float, float]:
     r, g, b = (c / 255.0 for c in color.rgb)
     high, low = max(r, g, b), min(r, g, b)
@@ -237,10 +245,207 @@ def readable(foreground: Color, background: Color, minimum: float = 4.5) -> Colo
                 candidates.append(candidate)
                 break
     if candidates:
-        return min(candidates, key=lambda candidate: abs(contrast(candidate, background) - minimum))
+        # Nearest sufficient colour, not the one closest to the threshold:
+        # some hues (mid blue on mid brown) reach the ratio only after a huge
+        # jump toward black, while a small step toward white would do.
+        return min(candidates, key=lambda candidate: delta_e(candidate, foreground))
     white = Color(255, 255, 255)
     black = Color(0, 0, 0)
     return white if contrast(white, background) >= contrast(black, background) else black
+
+
+def muted_tone(color: Color, amount: float) -> Color:
+    """Desaturate toward a grey of the same luminance.
+
+    Used for "less important" fills (muted unread counts, muted tray badges):
+    it reduces emphasis without destroying the contrast the fill was chosen
+    for, which merely darkening it would do.
+    """
+    if amount <= 0:
+        return color
+    luminance_ = luminance(color)
+    srgb = 12.92 * luminance_ if luminance_ <= 0.0031308 else 1.055 * luminance_ ** (1 / 2.4) - 0.055
+    grey = round(_clamp(srgb, 0.0, 1.0) * 255)
+    return mix(color, Color(grey, grey, grey), amount)
+
+
+def badge_pair(accent: Color, accent_foreground: Color, background: Color) -> tuple[Color, Color]:
+    """Text and muted fill for a count badge drawn on `accent`.
+
+    Telegram paints the normal and muted unread badges with one text colour
+    (`dialogsUnreadFg`, `sideBarBadgeFg`), and the accent is often nearly as
+    bright as the text. Pick a text colour that reads on the accent, then pick
+    the most muted fill that keeps that same text readable.
+    """
+    candidates = (accent_foreground, Color(255, 255, 255), Color(0, 0, 0), background)
+    for amount in (0.65, 0.50, 0.35, 0.20, 0.0):
+        fill = muted_tone(accent, amount)
+        for candidate in candidates:
+            if contrast(candidate, accent) >= 4.5 and contrast(candidate, fill) >= 4.5:
+                return candidate, fill
+    return accent_foreground, accent
+
+
+def contrast_pairs() -> list[tuple[str, str, float, str | None]]:
+    """Semantic (foreground, background, minimum ratio, alpha parent) pairs.
+
+    Alpha backgrounds are composited over their parent before measuring, so a
+    translucent service chip or call screen is judged as it is actually seen.
+    """
+    pairs: list[tuple[str, str, float, str | None]] = [
+        # window, boxes, menus
+        ("windowFg", "windowBg", 4.5, None),
+        ("windowSubTextFg", "windowBg", 3.5, None),
+        ("windowFgOver", "windowBgOver", 4.5, None),
+        ("windowSubTextFgOver", "windowBgOver", 3.5, None),
+        ("boxTextFg", "boxBg", 4.5, None),
+        ("boxTitleFg", "boxBg", 4.5, None),
+        ("boxTitleAdditionalFg", "boxBg", 3.5, None),
+        ("boxTextFgGood", "boxBg", 3.5, None),
+        ("boxTextFgError", "boxBg", 3.5, None),
+        ("contactsNameFg", "contactsBg", 4.5, None),
+        ("contactsStatusFg", "contactsBg", 3.5, None),
+        ("contactsStatusFgOver", "contactsBgOver", 3.5, None),
+        ("menuIconFg", "menuBg", 3.0, None),
+        ("menuIconFgOver", "menuBgOver", 3.0, None),
+        ("smallCloseIconFg", "windowBg", 3.0, None),
+        ("tooltipFg", "tooltipBg", 4.5, None),
+        ("titleFg", "titleBg", 3.5, None),
+        ("titleFgActive", "titleBgActive", 4.5, None),
+        ("placeholderFg", "windowBg", 3.0, None),
+        ("searchedBarFg", "searchedBarBg", 3.5, None),
+        ("historyComposeAreaFg", "historyComposeAreaBg", 4.5, None),
+        ("historyComposeAreaFgService", "historyComposeAreaBg", 3.5, None),
+        ("historyComposeIconFg", "historyComposeAreaBg", 3.0, None),
+        ("historySendIconFg", "historyComposeAreaBg", 3.0, None),
+        ("historyToDownFg", "historyToDownBg", 3.5, None),
+        # chat list
+        ("dialogsNameFg", "dialogsBg", 4.5, None),
+        ("dialogsTextFg", "dialogsBg", 3.5, None),
+        ("dialogsDateFg", "dialogsBg", 3.5, None),
+        ("dialogsTextFgService", "dialogsBg", 3.5, None),
+        ("dialogsDraftFg", "dialogsBg", 3.5, None),
+        ("dialogsNameFgOver", "dialogsBgOver", 4.5, None),
+        ("dialogsTextFgOver", "dialogsBgOver", 3.5, None),
+        ("dialogsDateFgOver", "dialogsBgOver", 3.5, None),
+        ("dialogsNameFgActive", "dialogsBgActive", 4.5, None),
+        ("dialogsTextFgActive", "dialogsBgActive", 4.5, None),
+        ("dialogsDateFgActive", "dialogsBgActive", 3.5, None),
+        ("dialogsUnreadFg", "dialogsUnreadBg", 4.5, None),
+        ("dialogsUnreadFg", "dialogsUnreadBgMuted", 4.5, None),
+        ("dialogsUnreadFg", "dialogsUnreadBgOver", 4.5, None),
+        ("dialogsUnreadFg", "dialogsUnreadBgMutedOver", 4.5, None),
+        ("dialogsUnreadFgActive", "dialogsUnreadBgActive", 4.5, None),
+        ("dialogsUnreadFgActive", "dialogsUnreadBgMutedActive", 4.5, None),
+        ("sideBarBadgeFg", "sideBarBadgeBg", 4.5, None),
+        ("sideBarBadgeFg", "sideBarBadgeBgMuted", 4.5, None),
+        ("trayCounterFg", "trayCounterBg", 4.5, None),
+        ("trayCounterFg", "trayCounterBgMute", 4.5, None),
+        ("sideBarTextFg", "sideBarBg", 3.5, None),
+        ("sideBarTextFgActive", "sideBarBgActive", 3.5, None),
+        ("sideBarIconFg", "sideBarBg", 3.0, None),
+        ("sideBarIconFgActive", "sideBarBgActive", 3.0, None),
+        # messages
+        ("historyTextInFg", "msgInBg", 4.5, None),
+        ("historyTextOutFg", "msgOutBg", 4.5, None),
+        ("historyTextInFgSelected", "msgInBgSelected", 4.5, None),
+        ("historyTextOutFgSelected", "msgOutBgSelected", 4.5, None),
+        ("historyLinkInFg", "msgInBg", 4.5, None),
+        ("historyLinkOutFg", "msgOutBg", 4.5, None),
+        ("historyLinkInFgSelected", "msgInBgSelected", 4.5, None),
+        ("historyLinkOutFgSelected", "msgOutBgSelected", 4.5, None),
+        ("msgInServiceFg", "msgInBg", 3.5, None),
+        ("msgOutServiceFg", "msgOutBg", 3.5, None),
+        ("msgInDateFg", "msgInBg", 3.0, None),
+        ("msgOutDateFg", "msgOutBg", 3.0, None),
+        ("msgInDateFgSelected", "msgInBgSelected", 3.0, None),
+        ("msgOutDateFgSelected", "msgOutBgSelected", 3.0, None),
+        ("msgInMonoFg", "msgInBg", 3.5, None),
+        ("msgOutMonoFg", "msgOutBg", 3.5, None),
+        ("mediaInFg", "msgInBg", 3.0, None),
+        ("mediaOutFg", "msgOutBg", 3.0, None),
+        ("msgServiceFg", "msgServiceBg", 4.5, "windowBg"),
+        ("historyUnreadBarFg", "historyUnreadBarBg", 4.5, None),
+        # buttons and links
+        ("activeButtonFg", "activeButtonBg", 4.5, None),
+        ("activeButtonSecondaryFg", "activeButtonBg", 4.5, None),
+        ("lightButtonFg", "lightButtonBg", 4.5, None),
+        ("outlineButtonOutlineFg", "outlineButtonBg", 4.5, None),
+        ("attentionButtonFg", "windowBg", 4.5, None),
+        ("introTitleFg", "introBg", 4.5, None),
+        ("introDescriptionFg", "introBg", 3.5, None),
+        ("introErrorFg", "introBg", 3.5, None),
+        ("profileAdminStartFg", "windowBg", 3.5, None),
+        # calls and group calls (drawn over a window)
+        ("callNameFg", "callBg", 4.5, "windowBg"),
+        ("callStatusFg", "callBg", 3.5, "windowBg"),
+        ("callBarFg", "callBarBg", 4.5, None),
+        ("groupCallMembersFg", "groupCallMembersBg", 4.5, None),
+        ("groupCallActiveFg", "groupCallBg", 3.5, "windowBg"),
+    ]
+    for index in range(1, 9):
+        pairs.append((f"historyPeer{index}NameFg", "dialogsBg", 3.0, None))
+        pairs.append((f"historyPeer{index}UserpicFg", f"historyPeer{index}UserpicBg", 3.0, None))
+    return pairs
+
+
+def _pair_ratio(palette: Mapping[str, Color], foreground: Color, background_key: str, parent_key: str | None) -> float:
+    parent = palette.get(parent_key or "windowBg", palette["windowBg"])
+    effective = over(palette[background_key], parent)
+    return contrast(over(foreground, effective), effective)
+
+
+def enforce_contrast(palette: dict[str, Color]) -> list[str]:
+    """Make every semantic text/background pair readable.
+
+    Colours are chosen from roles, so the result depends on the theme; this
+    pass is the safety net that turns "looks plausible" into "is readable",
+    including pairs that share one foreground (the unread badges), where a
+    per-pair fix would oscillate between black and white.
+    """
+    groups: dict[str, list[tuple[str, float, str | None]]] = {}
+    for foreground, background, minimum, parent in contrast_pairs():
+        if foreground in palette and background in palette:
+            groups.setdefault(foreground, []).append((background, minimum, parent))
+
+    fixed: list[str] = []
+    for key, constraints in groups.items():
+        if all(
+            _pair_ratio(palette, palette[key], background, parent) >= minimum
+            for background, minimum, parent in constraints
+        ):
+            continue
+        candidates: list[Color] = [
+            palette[key],
+            Color(255, 255, 255),
+            Color(0, 0, 0),
+            palette.get("foreground", Color(255, 255, 255)),
+            palette.get("background", Color(0, 0, 0)),
+            palette.get("windowFgActive", Color(255, 255, 255)),
+        ]
+        for background, minimum, parent in constraints:
+            parent_color = palette.get(parent or "windowBg", palette["windowBg"])
+            effective = over(palette[background], parent_color)
+            candidates.append(readable(palette[key], effective, minimum))
+
+        def score(candidate: Color) -> float:
+            return min(
+                _pair_ratio(palette, candidate, background, parent) / minimum
+                for background, minimum, parent in constraints
+            )
+
+        sufficient = [candidate for candidate in candidates if score(candidate) >= 1 - 1e-9]
+        # The perceptually nearest sufficient colour: a muted caption must not
+        # become white just because that maximises contrast.
+        original = palette[key]
+        best = (
+            min(sufficient, key=lambda candidate: delta_e(candidate, original))
+            if sufficient
+            else max(candidates, key=score)
+        )
+        palette[key] = best
+        fixed.append(key)
+    return fixed
 
 
 # --------------------------------------------------------------------------- #
@@ -590,8 +795,11 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
     on_in_selected = _ensure_on(on_in, bubble_in_selected)
     on_out_selected = _ensure_on(on_out, bubble_out_selected)
 
-    def date_on(bubble: Color) -> Color:
-        return _ensure_on(mix(muted, fg, 0.15), bubble, 3.0)
+    def date_on(bubble: Color, text: Color) -> Color:
+        # Metadata sits on the same side of the bubble as its text, just
+        # dimmer: nudging a neutral grey toward black on a mid-tone bubble
+        # produced black timestamps on a brown-green bubble.
+        return _ensure_on(mix(text, bubble, 0.35), bubble, 3.0)
 
     def link_on(bubble: Color) -> Color:
         return _ensure_on(accent, bubble, 3.0)
@@ -754,6 +962,15 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "mainMenuCloudFg": _ensure_on(fg, main_menu_cloud, 3.0),
     })
 
+    badge_fg, badge_muted = badge_pair(accent, accent_fg, bg)
+    tray_fg, tray_muted = badge_pair(red, _best_on(red, (Color(255, 255, 255), Color(0, 0, 0))), bg)
+    muted_badge_active = accent_fg
+    for amount in (0.25, 0.15, 0.05):
+        candidate = mix(accent_fg, accent, amount)
+        if contrast(accent, candidate) >= 4.5:
+            muted_badge_active = candidate
+            break
+
     # ---- Chat list and sidebar -----------------------------------------
     palette.update({
         "dialogsBg": bg,
@@ -770,8 +987,8 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "dialogsSendingIconFg": muted,
         "dialogsSentIconFg": _ensure_on(accent, bg, 3.0),
         "dialogsUnreadBg": accent,
-        "dialogsUnreadBgMuted": mix(bg, fg, 0.28),
-        "dialogsUnreadFg": accent_fg,
+        "dialogsUnreadBgMuted": badge_muted,
+        "dialogsUnreadFg": badge_fg,
         "dialogsOnlineBadgeFg": _ensure_on(green, bg, 3.0),
         "dialogsNameFgOver": fg,
         "dialogsChatIconFgOver": fg,
@@ -784,8 +1001,8 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "dialogsSendingIconFgOver": muted,
         "dialogsSentIconFgOver": _ensure_on(accent, surface, 3.0),
         "dialogsUnreadBgOver": accent,
-        "dialogsUnreadBgMutedOver": mix(bg, fg, 0.35),
-        "dialogsUnreadFgOver": accent_fg,
+        "dialogsUnreadBgMutedOver": mix(badge_muted, fg, 0.10),
+        "dialogsUnreadFgOver": badge_fg,
         "dialogsNameFgActive": accent_fg,
         "dialogsChatIconFgActive": accent_fg,
         "dialogsDateFgActive": accent_fg,
@@ -797,7 +1014,7 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "dialogsSendingIconFgActive": with_alpha(accent_fg, 0.6),
         "dialogsSentIconFgActive": accent_fg,
         "dialogsUnreadBgActive": accent_fg,
-        "dialogsUnreadBgMutedActive": mix(accent, accent_fg, 0.45),
+        "dialogsUnreadBgMutedActive": muted_badge_active,
         "dialogsUnreadFgActive": accent,
         "dialogsOnlineBadgeFgActive": accent_fg,
         "dialogsRippleBg": surface_high,
@@ -815,7 +1032,8 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "sideBarIconFg": muted_text,
         "sideBarIconFgActive": _ensure_on(accent, surface, 3.0),
         "sideBarBadgeBg": accent,
-        "sideBarBadgeBgMuted": mix(bg, fg, 0.30),
+        "sideBarBadgeBgMuted": badge_muted,
+        "sideBarBadgeFg": badge_fg,
         "emojiPanBg": bg,
         "emojiPanCategories": bg,
         "emojiPanHeaderFg": muted,
@@ -909,10 +1127,10 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "msgInShadowSelected": with_alpha(Color(0, 0, 0), 0.0),
         "msgOutShadow": with_alpha(Color(0, 0, 0), 0.0),
         "msgOutShadowSelected": with_alpha(Color(0, 0, 0), 0.0),
-        "msgInDateFg": date_on(bubble_in),
-        "msgInDateFgSelected": with_alpha(on_in_selected, 0.75),
-        "msgOutDateFg": with_alpha(date_on(bubble_out), 0.85),
-        "msgOutDateFgSelected": with_alpha(on_out_selected, 0.75),
+        "msgInDateFg": date_on(bubble_in, on_in),
+        "msgInDateFgSelected": date_on(bubble_in_selected, on_in_selected),
+        "msgOutDateFg": date_on(bubble_out, on_out),
+        "msgOutDateFgSelected": date_on(bubble_out_selected, on_out_selected),
         "msgServiceFg": fg,
         "msgServiceBg": with_alpha(theme.darker_background, 0.88),
         "msgServiceBgSelected": with_alpha(mix(theme.darker_background, accent, 0.45), 0.90),
@@ -981,10 +1199,13 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "msgBotKbRippleBg": with_alpha(fg, 0.06),
         "mediaInFg": mix(bubble_in, fg, 0.55),
         "mediaInFgSelected": with_alpha(on_in_selected, 0.8),
-        "mediaOutFg": with_alpha(date_on(bubble_out), 0.9),
+        "mediaOutFg": date_on(bubble_out, on_out),
         "mediaOutFgSelected": with_alpha(on_out_selected, 0.8),
         "toastBg": with_alpha(Color(0, 0, 0), 0.76),
         "toastFg": Color(255, 255, 255),
+        "trayCounterBg": red,
+        "trayCounterBgMute": tray_muted,
+        "trayCounterFg": tray_fg,
         "reportSpamBg": surface,
         "reportSpamFg": fg,
         "historyPeerUserpicFg": accent_fg,
@@ -1097,6 +1318,9 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
     # dark UI in Telegram; there is no dark base to map from, so keep them.
     for key, base_color in base_day.items():
         palette.setdefault(key, base_color)
+
+    global LAST_CONTRAST_FIXES
+    LAST_CONTRAST_FIXES = tuple(enforce_contrast(palette))
 
     # Telegram rejects colours it cannot parse; fail loudly on a bug instead of
     # shipping a half-themed client.
@@ -1453,43 +1677,11 @@ def generate(
         os.utime(destination)
         changed = True
     if verbose:
-        low_contrast = _contrast_report(palette)
-        for key, ratio in low_contrast:
-            print(f"{PROG}: low contrast: {key} ({ratio:.2f}:1)", file=sys.stderr)
+        for key in LAST_CONTRAST_FIXES:
+            print(f"{PROG}: adjusted contrast: {key}", file=sys.stderr)
+        for key, ratio in _contrast_report(palette):
+            print(f"{PROG}: still low contrast: {key} ({ratio:.2f}:1)", file=sys.stderr)
     return destination, changed
-
-
-def _contrast_report(palette: Mapping[str, Color]) -> list[tuple[str, float]]:
-    pairs = [
-        ("windowFg/windowBg", "windowFg", "windowBg"),
-        ("windowSubTextFg/windowBg", "windowSubTextFg", "windowBg"),
-        ("historyTextInFg/msgInBg", "historyTextInFg", "msgInBg"),
-        ("historyTextOutFg/msgOutBg", "historyTextOutFg", "msgOutBg"),
-        ("activeButtonFg/activeButtonBg", "activeButtonFg", "activeButtonBg"),
-        ("windowFgActive/windowBgActive", "windowFgActive", "windowBgActive"),
-        ("dialogsNameFgActive/dialogsBgActive", "dialogsNameFgActive", "dialogsBgActive"),
-        ("dialogsTextFg/dialogsBg", "dialogsTextFg", "dialogsBg"),
-        ("dialogsDateFg/dialogsBg", "dialogsDateFg", "dialogsBg"),
-        ("msgInDateFg/msgInBg", "msgInDateFg", "msgInBg"),
-        ("msgOutDateFg/msgOutBg", "msgOutDateFg", "msgOutBg"),
-        ("msgInServiceFg/msgInBg", "msgInServiceFg", "msgInBg"),
-        ("msgOutServiceFg/msgOutBg", "msgOutServiceFg", "msgOutBg"),
-        ("msgInMonoFg/msgInBg", "msgInMonoFg", "msgInBg"),
-        ("msgOutMonoFg/msgOutBg", "msgOutMonoFg", "msgOutBg"),
-        ("historyLinkInFg/msgInBg", "historyLinkInFg", "msgInBg"),
-        ("historyLinkOutFg/msgOutBg", "historyLinkOutFg", "msgOutBg"),
-        ("menuIconFg/menuBg", "menuIconFg", "menuBg"),
-        ("boxTextFg/boxBg", "boxTextFg", "boxBg"),
-        ("sideBarTextFg/sideBarBg", "sideBarTextFg", "sideBarBg"),
-        ("sideBarTextFgActive/sideBarBgActive", "sideBarTextFgActive", "sideBarBgActive"),
-    ]
-    report: list[tuple[str, float]] = []
-    for label, foreground, background in pairs:
-        if foreground in palette and background in palette:
-            ratio = contrast(over(palette[foreground], palette[background]), palette[background])
-            if ratio < 3.0:
-                report.append((label, ratio))
-    return report
 
 
 def _telegram_processes() -> list[int]:
@@ -1550,6 +1742,42 @@ def command_verify() -> int:
     return 1
 
 
+def _contrast_report(palette: Mapping[str, Color]) -> list[tuple[str, float]]:
+    failures: list[tuple[str, float]] = []
+    for foreground, background, minimum, parent in contrast_pairs():
+        if foreground not in palette or background not in palette:
+            continue
+        parent_color = palette.get(parent or "windowBg", palette["windowBg"])
+        effective = over(palette[background], parent_color)
+        ratio = contrast(over(palette[foreground], effective), effective)
+        if ratio + 1e-9 < minimum:
+            failures.append((f"{foreground}/{background} (min {minimum})", ratio))
+    return failures
+
+
+def command_audit() -> int:
+    theme = parse_theme_file(theme_dir() / "colors.toml")
+    palette = build_theme_colors(
+        theme,
+        load_palette_file(share_dir() / "base-day.tdesktop-theme"),
+        load_palette_file(share_dir() / "base-night.tdesktop-theme"),
+    )
+    print(f"contrast audit: {theme.name} ({theme.mode})")
+    failures = 0
+    for foreground, background, minimum, parent in contrast_pairs():
+        if foreground not in palette or background not in palette:
+            continue
+        parent_color = palette.get(parent or "windowBg", palette["windowBg"])
+        effective = over(palette[background], parent_color)
+        ratio = contrast(over(palette[foreground], effective), effective)
+        state = "ok " if ratio + 1e-9 >= minimum else "LOW"
+        if state == "LOW":
+            failures += 1
+        print(f"  {state} {ratio:5.2f}:1 (min {minimum:.1f})  {foreground} on {background}")
+    print(f"{len(LAST_CONTRAST_FIXES)} key(s) adjusted: {', '.join(LAST_CONTRAST_FIXES) or 'none'}")
+    return 0 if failures == 0 else 1
+
+
 def command_status() -> int:
     path = output_path()
     config = load_config(config_path())
@@ -1596,6 +1824,7 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--refresh", action="store_true", help="rewrite the theme file even if unchanged")
     parser.add_argument("--status", action="store_true", help="show theme, config and generated file")
     parser.add_argument("--verify", action="store_true", help="check whether Telegram watches the theme file")
+    parser.add_argument("--audit", action="store_true", help="print every text/background contrast ratio")
     parser.add_argument("--stdout", action="store_true", help="print the palette instead of writing it")
     parser.add_argument("--theme-dir", type=Path, help="directory holding the staged colors.toml")
     parser.add_argument("--quiet", action="store_true", help="only report errors")
@@ -1611,6 +1840,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return command_status()
         if arguments.verify:
             return command_verify()
+        if arguments.audit:
+            return command_audit()
 
         config = load_config(config_path())
         mode = arguments.background or config["background"]

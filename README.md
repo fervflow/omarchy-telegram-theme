@@ -23,6 +23,11 @@ itself within a second and a fresh launch reads the same file.
 - **Full palette sync**, not just light/dark: window chrome, chat list, sidebar,
   menus, dialogs, bubbles, links, selection, unread counters, calls, media
   viewer and the eight peer colours.
+- **Enforced readability**: every semantic text/background pair is measured and
+  the nearest sufficient colour substituted when a theme would put light text
+  on a light badge, dark timestamps on a mid-tone bubble, and so on. Muted
+  counts keep one text colour on both badge fills, so the muted badge is
+  desaturated rather than darkened into unreadability.
 - **Live updates** in a running Telegram (the theme file is rewritten in place
   and Telegram's file watcher applies it).
 - **Four chat background modes**: blurred wallpaper (default), wallpaper as-is,
@@ -113,6 +118,7 @@ omarchy-telegram-theme --background blur      # blurred wallpaper (default)
 omarchy-telegram-theme --background image     # unblurred wallpaper
 omarchy-telegram-theme --background solid     # solid theme background colour
 omarchy-telegram-theme --verify               # does Telegram watch the file?
+omarchy-telegram-theme --audit                # contrast table for the current theme
 omarchy-telegram-theme --refresh              # force a rewrite (see notes)
 omarchy-telegram-theme --stdout               # print the generated palette
 omarchy-telegram-theme --verbose              # report low-contrast pairs
@@ -142,10 +148,15 @@ and obscure dialogs cannot fall back to stock blue. It then:
 3. maps every remaining key by luminance against the base palette's own
    landmarks (background → hover → ripple → subtext → text), keeping overlays
    such as shadows and scrollbars absolute;
-4. nudges any text/icon pair that falls below a 3–4.5:1 contrast ratio, using
-   the smallest change that works, so muted captions stay muted.
+4. measures every semantic text/background pair (4.5:1 for body text, 3–3.5:1
+   for metadata and icons), composites translucent surfaces before measuring,
+   and substitutes the perceptually nearest colour that reaches the target
+   (CIELAB ΔE). Shared foregrounds — the normal and muted unread badges use
+   one text colour — are solved together rather than oscillating between
+   black and white.
 
-`--verbose` lists any pair that could not reach 3:1.
+`--verbose` names the keys that were adjusted. `--audit` prints every pair and
+its final ratio, and exits non-zero if any pair is still under target.
 
 ## Notes and limitations
 

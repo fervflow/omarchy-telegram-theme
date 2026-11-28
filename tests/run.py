@@ -185,6 +185,50 @@ class PaletteTests(Sandbox):
                     ratio = omtg.contrast(palette[fg], palette[bg])
                     self.assertGreaterEqual(ratio, 3.0, f"{label}: {ratio:.2f}:1")
 
+    def test_badges_and_metadata_are_readable(self) -> None:
+        """Kanagawa-style cream accents used to put white text on a cream badge."""
+        theme = omtg.parse_color
+        cases = [
+            # (mode, background, foreground, accent, muted)
+            ("dark", "#1f1f28", "#dcd7ba", "#dcd7ba", "#54546D"),
+            ("dark", "#1e1e2e", "#cdd6f4", "#f9e2af", "#585b70"),
+            ("light", "#e9ecf5", "#080808", "#1d4ed8", "#596583"),
+            ("light", "#faf4ed", "#575279", "#d7827e", "#9893a5"),
+        ]
+        accents = ("red", "green", "yellow", "orange", "blue", "cyan", "magenta")
+        for mode, background, foreground, accent, muted in cases:
+            self.write_theme(
+                f'mode = "{mode}"\nbackground = "{background}"\nforeground = "{foreground}"\n'
+                f'accent = "{accent}"\nmuted = "{muted}"\n'
+                + "\n".join(f'{name} = "{accent}"' for name in accents)
+            )
+            palette = self.build()
+            with self.subTest(mode=mode, accent=accent):
+                self.assertGreaterEqual(omtg.contrast(palette["sideBarBadgeFg"], palette["sideBarBadgeBg"]), 4.5)
+                self.assertGreaterEqual(omtg.contrast(palette["sideBarBadgeFg"], palette["sideBarBadgeBgMuted"]), 4.5)
+                self.assertGreaterEqual(omtg.contrast(palette["dialogsUnreadFg"], palette["dialogsUnreadBg"]), 4.5)
+                self.assertGreaterEqual(omtg.contrast(palette["dialogsUnreadFg"], palette["dialogsUnreadBgMuted"]), 4.5)
+                self.assertGreaterEqual(omtg.contrast(palette["trayCounterFg"], palette["trayCounterBg"]), 4.5)
+                for fg, bg in (("msgInDateFg", "msgInBg"), ("msgOutDateFg", "msgOutBg")):
+                    self.assertGreaterEqual(
+                        omtg.contrast(palette[fg], palette[bg]), 3.0,
+                        f"{fg} on {bg}",
+                    )
+                self.assertEqual(omtg._contrast_report(palette), [])
+
+    def test_muted_fill_desaturates_without_dimming(self) -> None:
+        accent = omtg.parse_color("#dcd7ba")
+        muted = omtg.muted_tone(accent, 0.6)
+        self.assertLess(omtg.chroma(muted), omtg.chroma(accent))
+        self.assertLess(abs(omtg.lab_lightness(muted) - omtg.lab_lightness(accent)), 3.0)
+
+    def test_readable_prefers_a_small_step_over_black(self) -> None:
+        blue = omtg.parse_color("#7e9cd8")
+        bubble = omtg.parse_color("#5f5e5a")
+        adjusted = omtg.readable(blue, bubble, 3.0)
+        self.assertGreaterEqual(omtg.contrast(adjusted, bubble), 3.0)
+        self.assertLess(omtg.delta_e(adjusted, blue), omtg.delta_e(omtg.parse_color("#000000"), blue))
+
     def test_selected_bubbles_stay_readable(self) -> None:
         for toml in (DARK_THEME, LIGHT_THEME):
             self.write_theme(toml)
