@@ -1,0 +1,359 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Tests for the Omarchy -> Telegram theme generator.
+
+Run with:  python3 tests/run.py -v
+No third-party dependencies, no network, no changes outside temporary dirs.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import os
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+MODULE_PATH = ROOT / "bin" / "omarchy-telegram-theme"
+
+_loader = importlib.machinery.SourceFileLoader("omarchy_telegram_theme", str(MODULE_PATH))
+_spec = importlib.util.spec_from_loader(_loader.name, _loader)
+assert _spec is not None
+omtg = importlib.util.module_from_spec(_spec)
+sys.modules[_loader.name] = omtg
+_loader.exec_module(omtg)
+
+
+DARK_THEME = """
+mode = "dark"
+accent = "#89b4fa"
+selection = "#45475a"
+muted = "#585b70"
+background = "#1e1e2e"
+dark_background = "#161622"
+darker_background = "#101019"
+lighter_background = "#313244"
+foreground = "#cdd6f4"
+red = "#f38ba8"
+yellow = "#f9e2af"
+orange = "#f6b6ab"
+green = "#a6e3a1"
+cyan = "#94e2d5"
+blue = "#89b4fa"
+magenta = "#f5c2e7"
+bright_red = "#f38ba8"
+bright_green = "#a6e3a1"
+bright_yellow = "#f9e2af"
+bright_blue = "#89b4fa"
+bright_cyan = "#94e2d5"
+bright_magenta = "#f5c2e7"
+"""
+
+LIGHT_THEME = """
+mode = "light"
+accent = "#3760bf"
+selection = "#c4d2f0"
+selection_foreground = "#283457"
+muted = "#596583"
+background = "#e9ecf5"
+dark_background = "#dfe4f0"
+darker_background = "#d2d9e9"
+lighter_background = "#f7f8fc"
+foreground = "#080808"
+red = "#ad3459"
+yellow = "#80601c"
+orange = "#a34d28"
+green = "#456a27"
+cyan = "#006b7d"
+blue = "#3760bf"
+magenta = "#7848ab"
+bright_red = "#b62e5d"
+bright_yellow = "#8a581c"
+bright_green = "#39702f"
+bright_cyan = "#007187"
+bright_blue = "#315fc9"
+bright_magenta = "#8546b4"
+"""
+
+
+class Sandbox(unittest.TestCase):
+    """Each test gets XDG dirs plus a copy of the vendored palettes."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory(prefix="omtg-test-")
+        self.addCleanup(self._temporary.cleanup)
+        self.home = Path(self._temporary.name)
+        self._saved_env = {key: os.environ.get(key) for key in (
+            "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "OMARCHY_THEME_DIR",
+        )}
+        for key in ("XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+            os.environ[key] = str(self.home / key.lower())
+        self.addCleanup(self._restore_env)
+
+        share = self.home / "xdg_data_home" / "omarchy-telegram"
+        share.mkdir(parents=True)
+        for name in ("base-day.tdesktop-theme", "base-night.tdesktop-theme"):
+            (share / name).write_bytes((ROOT / "share" / name).read_bytes())
+
+        self.theme_dir = self.home / "theme"
+        self.theme_dir.mkdir()
+        self.write_theme(DARK_THEME)
+
+    def _restore_env(self) -> None:
+        for key, value in self._saved_env.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+
+    def write_theme(self, toml: str) -> Path:
+        path = self.theme_dir / "colors.toml"
+        path.write_text(toml, encoding="utf-8")
+        return path
+
+    def build(self, mode: str = "keep") -> dict[str, omtg.Color]:
+        theme = omtg.parse_theme_file(self.theme_dir / "colors.toml")
+        return omtg.build_theme_colors(
+            theme,
+            omtg.load_palette_file(ROOT / "share" / "base-day.tdesktop-theme"),
+            omtg.load_palette_file(ROOT / "share" / "base-night.tdesktop-theme"),
+        )
+
+
+class PaletteTests(Sandbox):
+    def test_render_is_parseable_and_has_no_duplicates(self) -> None:
+        theme = omtg.parse_theme_file(self.theme_dir / "colors.toml")
+        palette = self.build()
+        text = omtg.render_palette(palette, theme, "keep")
+        entries = omtg.parse_palette(text, "generated")
+        keys = [entry.key for entry in entries]
+        self.assertEqual(len(keys), len(set(keys)), "duplicate keys in generated palette")
+        self.assertEqual(len(keys), len(palette))
+        self.assertIn("windowBg", keys)
+        self.assertIn("msgOutBg", keys)
+
+    def test_every_vendored_key_is_emitted(self) -> None:
+        palette = self.build()
+        expected = set()
+        for name in ("base-day.tdesktop-theme", "base-night.tdesktop-theme"):
+            for entry in omtg.parse_palette(
+                (ROOT / "share" / name).read_text(encoding="utf-8"), name
+            ):
+                expected.add(entry.key)
+        missing = expected - set(palette)
+        self.assertFalse(missing, f"keys missing from output: {sorted(missing)[:10]}")
+
+    def test_light_and_dark_use_their_own_background(self) -> None:
+        dark = self.build()
+        self.assertEqual(str(dark["windowBg"]), "#1e1e2e")
+        self.write_theme(LIGHT_THEME)
+        light = self.build()
+        self.assertEqual(str(light["windowBg"]), "#e9ecf5")
+        self.assertEqual(str(light["windowFg"]), "#080808")
+
+    def test_accent_reaches_buttons_and_selection(self) -> None:
+        palette = self.build()
+        self.assertEqual(str(palette["windowBgActive"]), "#89b4fa")
+        self.assertEqual(str(palette["activeButtonBg"]), "#89b4fa")
+        self.assertEqual(str(palette["dialogsUnreadBg"]), "#89b4fa")
+        self.assertGreaterEqual(
+            omtg.contrast(palette["windowFgActive"], palette["windowBgActive"]), 4.5
+        )
+
+    def test_bubbles_are_readable_in_both_modes(self) -> None:
+        for toml in (DARK_THEME, LIGHT_THEME):
+            self.write_theme(toml)
+            palette = self.build()
+            for label, fg, bg in (
+                ("incoming text", "historyTextInFg", "msgInBg"),
+                ("outgoing text", "historyTextOutFg", "msgOutBg"),
+                ("incoming link", "historyLinkInFg", "msgInBg"),
+                ("outgoing link", "historyLinkOutFg", "msgOutBg"),
+                ("window", "windowFg", "windowBg"),
+                ("button", "activeButtonFg", "activeButtonBg"),
+            ):
+                with self.subTest(toml=toml.splitlines()[0], pair=label):
+                    ratio = omtg.contrast(palette[fg], palette[bg])
+                    self.assertGreaterEqual(ratio, 3.0, f"{label}: {ratio:.2f}:1")
+
+    def test_selected_bubbles_stay_readable(self) -> None:
+        for toml in (DARK_THEME, LIGHT_THEME):
+            self.write_theme(toml)
+            palette = self.build()
+            for label, fg, bg in (
+                ("selected in", "historyTextInFgSelected", "msgInBgSelected"),
+                ("selected out", "historyTextOutFgSelected", "msgOutBgSelected"),
+            ):
+                ratio = omtg.contrast(palette[fg], palette[bg])
+                self.assertGreaterEqual(ratio, 3.0, f"{label}: {ratio:.2f}:1")
+
+    def test_alpha_is_preserved_for_overlays(self) -> None:
+        palette = self.build()
+        self.assertLess(palette["msgServiceBg"].a, 255)
+        self.assertLess(palette["scrollBarBg"].a, 255)
+        self.assertEqual(palette["msgInShadow"].a, 0)
+
+    def test_missing_required_key_is_rejected(self) -> None:
+        self.write_theme('mode = "dark"\nbackground = "#000000"\n')
+        with self.assertRaises(omtg.ThemeError):
+            omtg.parse_theme_file(self.theme_dir / "colors.toml")
+
+    def test_bad_colour_is_rejected(self) -> None:
+        self.write_theme(DARK_THEME.replace('accent = "#89b4fa"', 'accent = "blue"'))
+        with self.assertRaises(omtg.ThemeError):
+            omtg.parse_theme_file(self.theme_dir / "colors.toml")
+
+
+class FileTests(Sandbox):
+    def test_generate_is_idempotent(self) -> None:
+        destination, first = omtg.generate(
+            self.theme_dir / "colors.toml", background_mode="keep"
+        )
+        self.assertTrue(first)
+        content = destination.read_bytes()
+        destination, second = omtg.generate(
+            self.theme_dir / "colors.toml", background_mode="keep"
+        )
+        self.assertFalse(second)
+        self.assertEqual(content, destination.read_bytes())
+
+    def test_refresh_touches_unchanged_file(self) -> None:
+        destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="keep")
+        before = destination.stat().st_mtime_ns
+        _, changed = omtg.generate(
+            self.theme_dir / "colors.toml", background_mode="keep", refresh=True
+        )
+        self.assertTrue(changed)
+        self.assertGreater(destination.stat().st_mtime_ns, before)
+
+    def test_keep_mode_is_a_bare_palette(self) -> None:
+        destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="keep")
+        data = destination.read_bytes()
+        self.assertFalse(data.startswith(b"PK\x03\x04"))
+        omtg.parse_palette(data.decode("utf-8"), "generated")
+
+    def test_zip_modes_contain_palette_and_background(self) -> None:
+        # No wallpaper is configured in the sandbox, so image modes fall back
+        # to a solid PNG; either way there must be exactly one background.
+        for mode in ("solid", "blur", "image"):
+            with self.subTest(mode=mode):
+                destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode=mode)
+                with zipfile.ZipFile(io.BytesIO(destination.read_bytes())) as archive:
+                    names = archive.namelist()
+                    self.assertEqual(len(names), 2, names)
+                    self.assertIn("colors.tdesktop-theme", names)
+                    backgrounds = [name for name in names if name.startswith("background.")]
+                    self.assertEqual(len(backgrounds), 1, names)
+                    scheme = archive.read("colors.tdesktop-theme").decode("utf-8")
+                    self.assertIn("windowBg:", scheme)
+
+    def test_generated_zip_is_deterministic(self) -> None:
+        first = (ROOT / "bin" / "omarchy-telegram-theme").read_bytes()
+        self.assertTrue(first)
+        first_destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="solid")
+        first_bytes = first_destination.read_bytes()
+        first_destination.unlink()
+        omtg.cache_dir().mkdir(parents=True, exist_ok=True)
+        second_destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="solid")
+        self.assertEqual(first_bytes, second_destination.read_bytes())
+
+    def test_solid_png_pixels(self) -> None:
+        png = omtg.solid_png(omtg.Color(0x1E, 0x1E, 0x2E))
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        length, kind = struct.unpack(">I4s", png[8:16])
+        self.assertEqual(kind, b"IHDR")
+        width, height, depth, color_type = struct.unpack(">IIBB", png[16:26])
+        self.assertEqual((width, height, depth, color_type), (omtg.SOLID_SIZE, omtg.SOLID_SIZE, 8, 2))
+        # Locate IDAT, inflate and check the first pixel.
+        offset = 8
+        idat = b""
+        while offset < len(png):
+            chunk_length = struct.unpack(">I", png[offset : offset + 4])[0]
+            chunk_kind = png[offset + 4 : offset + 8]
+            chunk = png[offset + 8 : offset + 8 + chunk_length]
+            if chunk_kind == b"IDAT":
+                idat += chunk
+            offset += 12 + chunk_length
+        raw = zlib.decompress(idat)
+        self.assertEqual(raw[:4], bytes([0, 0x1E, 0x1E, 0x2E]))
+
+    def test_missing_wallpaper_falls_back_to_solid(self) -> None:
+        os.environ["OMARCHY_BACKGROUND"] = str(self.home / "does-not-exist.png")
+        with contextlib.redirect_stderr(io.StringIO()):
+            destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="blur")
+        with zipfile.ZipFile(io.BytesIO(destination.read_bytes())) as archive:
+            self.assertIn("background.png", archive.namelist())
+
+    def test_missing_renderer_falls_back_to_solid(self) -> None:
+        wallpaper = self.home / "wall.png"
+        wallpaper.write_bytes(b"\x89PNG\r\n\x1a\n")  # never actually decoded
+        os.environ["OMARCHY_BACKGROUND"] = str(wallpaper)
+        original = omtg._first_tool
+        omtg._first_tool = lambda candidates: None  # type: ignore[assignment]
+        self.addCleanup(setattr, omtg, "_first_tool", original)
+        with contextlib.redirect_stderr(io.StringIO()):
+            destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="blur")
+        with zipfile.ZipFile(io.BytesIO(destination.read_bytes())) as archive:
+            self.assertIn("background.png", archive.namelist())
+
+
+class ConfigTests(Sandbox):
+    def test_default_config(self) -> None:
+        config = omtg.load_config(omtg.config_path())
+        self.assertEqual(config["background"], omtg.DEFAULT_BACKGROUND_MODE)
+
+    def test_unknown_keys_survive_roundtrip(self) -> None:
+        path = omtg.config_path()
+        omtg.save_config(path, {"background": "solid", "future": {"accent": "#fff"}})
+        config = omtg.load_config(path)
+        self.assertEqual(config["background"], "solid")
+        self.assertEqual(config["future"], {"accent": "#fff"})
+
+    def test_invalid_mode_is_rejected(self) -> None:
+        path = omtg.config_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"background": "plaid"}))
+        with self.assertRaises(omtg.ThemeError):
+            omtg.load_config(path)
+
+    def test_installer_defaults_match_generator(self) -> None:
+        installer = (ROOT / "install.sh").read_text(encoding="utf-8")
+        self.assertIn(omtg.DEFAULT_BACKGROUND_MODE, installer)
+
+
+class ColourTests(unittest.TestCase):
+    def test_parse_short_and_alpha(self) -> None:
+        self.assertEqual(str(omtg.parse_color("#abc")), "#aabbcc")
+        self.assertEqual(str(omtg.parse_color("#aabbccdd")), "#aabbccdd")
+        self.assertEqual(omtg.parse_color("#aabbcc").a, 255)
+
+    def test_contrast(self) -> None:
+        black = omtg.parse_color("#000000")
+        white = omtg.parse_color("#ffffff")
+        self.assertAlmostEqual(omtg.contrast(black, white), 21.0, places=1)
+
+    def test_readable_never_loses_contrast(self) -> None:
+        background = omtg.parse_color("#1e1e2e")
+        for value in ("#2a2a3a", "#89b4fa", "#1e1e2e"):
+            foreground = omtg.parse_color(value)
+            adjusted = omtg.readable(foreground, background, 4.5)
+            self.assertGreaterEqual(omtg.contrast(adjusted, background), 4.5)
+
+    def test_overlay_keeps_alpha(self) -> None:
+        overlay = omtg.parse_color("#ffffff33")
+        background = omtg.parse_color("#000000")
+        composited = omtg.over(overlay, background)
+        self.assertLess(composited.r, 0x60)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

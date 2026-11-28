@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Regenerate the Telegram theme after every Omarchy theme change.
+#
+# Installed to ~/.config/omarchy/hooks/theme-set.d/ by install.sh.
+# A failing hook must never abort `omarchy theme set`, so every exit is 0.
+
+set -uo pipefail
+
+log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-telegram"
+log_file="$log_dir/hook.log"
+
+# Removing the command is the documented uninstall; the hook then goes quiet.
+command -v omarchy-telegram-theme >/dev/null 2>&1 || exit 0
+
+mkdir -p "$log_dir" 2>/dev/null || exit 0
+
+if ! omarchy-telegram-theme --quiet >>"$log_file" 2>&1; then
+  printf '%s: theme-set hook failed; see %s\n' "$(date -Is)" "$log_file" >&2
+fi
+
+exit 0
