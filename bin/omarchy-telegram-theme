@@ -1805,6 +1805,21 @@ def command_audit() -> int:
         if state == "LOW":
             failures += 1
         print(f"  {state} {ratio:5.2f}:1 (min {minimum:.1f})  {foreground} on {background}")
+    for normal, muted, foreground in (
+        ("sideBarBadgeBg", "sideBarBadgeBgMuted", "sideBarBadgeFg"),
+        ("dialogsUnreadBg", "dialogsUnreadBgMuted", "dialogsUnreadFg"),
+    ):
+        if not all(key in palette for key in (normal, muted, foreground)):
+            continue
+        separation = delta_e(palette[normal], palette[muted])
+        state = "ok " if separation >= 15.0 else "LOW"
+        if state == "LOW":
+            failures += 1
+        print(
+            f"  {state} badge   dE {separation:5.1f} (min 15.0)  {normal} vs {muted}\n"
+            f"       text {contrast(palette[foreground], palette[normal]):.2f}:1 / "
+            f"{contrast(palette[foreground], palette[muted]):.2f}:1"
+        )
     print(f"{len(LAST_CONTRAST_FIXES)} key(s) adjusted: {', '.join(LAST_CONTRAST_FIXES) or 'none'}")
     return 0 if failures == 0 else 1
 
