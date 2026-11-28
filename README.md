@@ -70,8 +70,10 @@ if it does not exist, and generates the first theme file.
 Telegram keeps custom themes in its encrypted storage, so this step cannot be
 scripted or done by the installer.
 
-1. **Settings → Chat Settings → Create new theme → “Import existing theme”**.
-   Alternatively focus the Settings screen and type `loadcolors`.
+1. Focus the Settings screen and type **`loadcolors`** (the most reliable path),
+   or use **Settings → Chat Settings → Create new theme → “Import existing
+   theme”**. Do *not* use the theme editor's “Save theme”: that uploads a cloud
+   theme instead of keeping the local file.
 2. Choose:
 
    ```
@@ -83,6 +85,16 @@ scripted or done by the installer.
 3. Click **“Keep changes”** before the 16-second countdown reverts the preview.
 4. Turn **Auto-night mode off** (Settings → Chat Settings). Telegram otherwise
    replaces custom themes with its stock night theme.
+
+Verify that Telegram is actually watching the file:
+
+```bash
+omarchy-telegram-theme --verify
+# OK: Telegram (pid 12345) is watching ... (inode 1024497)
+```
+
+`--status` shows the same information. If it says "not watching", the import
+went through Telegram's editor or a cloud theme: re-import with `loadcolors`.
 
 That is the only manual step. From then on:
 
@@ -100,6 +112,7 @@ omarchy-telegram-theme --background keep      # switch background mode and regen
 omarchy-telegram-theme --background blur      # blurred wallpaper (default)
 omarchy-telegram-theme --background image     # unblurred wallpaper
 omarchy-telegram-theme --background solid     # solid theme background colour
+omarchy-telegram-theme --verify               # does Telegram watch the file?
 omarchy-telegram-theme --refresh              # force a rewrite (see notes)
 omarchy-telegram-theme --stdout               # print the generated palette
 omarchy-telegram-theme --verbose              # report low-contrast pairs
@@ -142,7 +155,11 @@ and obscure dialogs cannot fall back to stock blue. It then:
 - **Chat themes:** per-chat cloud themes in Telegram override message colours
   inside those chats. That is Telegram behaviour, not a mapping bug.
 - **Picking another theme inside Telegram** detaches the file watcher; import
-  the generated file again to resume syncing.
+  the generated file again to resume syncing. `--verify` tells you where you
+  stand.
+- **The file is rewritten in place**, so its inode never changes and Telegram's
+  watcher survives every update. A `rename()` would leave the watch on a
+  deleted inode.
 - **Telegram updates** may add palette keys. Unknown keys are ignored; the
   remaining palette stays valid.
 - Theme switching takes roughly 0.6 s longer the first time a new wallpaper is

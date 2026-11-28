@@ -226,6 +226,18 @@ class FileTests(Sandbox):
         self.assertFalse(second)
         self.assertEqual(content, destination.read_bytes())
 
+    def test_generate_preserves_inode(self) -> None:
+        """Telegram's watcher is per-inode; theme updates must not rename."""
+        destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="keep")
+        inode = destination.stat().st_ino
+        self.write_theme(LIGHT_THEME)
+        destination, changed = omtg.generate(
+            self.theme_dir / "colors.toml", background_mode="keep"
+        )
+        self.assertTrue(changed)
+        self.assertEqual(destination.stat().st_ino, inode)
+        self.assertIn("Theme: theme (light)", destination.read_text(encoding="utf-8"))
+
     def test_refresh_touches_unchanged_file(self) -> None:
         destination, _ = omtg.generate(self.theme_dir / "colors.toml", background_mode="keep")
         before = destination.stat().st_mtime_ns

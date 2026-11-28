@@ -1307,6 +1307,31 @@ def atomic_write(path: Path, data: bytes, mode: int = 0o644) -> bool:
     return True
 
 
+def write_watched(path: Path, data: bytes) -> bool:
+    """Rewrite the theme file without changing its inode.
+
+    Telegram attaches a QFileSystemWatcher to the inode of the imported theme.
+    Replacing the file with rename() would leave that watch on an unlinked
+    inode; writing in place keeps the import live.
+    """
+    try:
+        if path.read_bytes() == data:
+            return False
+    except FileNotFoundError:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        return atomic_write(path, data)
+    descriptor = os.open(path, os.O_WRONLY)
+    try:
+        view = memoryview(data)
+        while view:
+            written = os.write(descriptor, view)
+            view = view[written:]
+        os.ftruncate(descriptor, len(data))
+    finally:
+        os.close(descriptor)
+    return True
+
+
 def cached_background(source: Path, blur: bool) -> Background | None:
     """Render the wallpaper, reusing a previous render for the same input."""
     try:
@@ -1390,7 +1415,7 @@ def generate(
     palette = build_theme_colors(theme, base_day, base_night)
     data = build_theme_file(palette, theme, background_mode)
     destination = output_path()
-    changed = atomic_write(destination, data)
+    changed = write_watched(destination, data)
     if refresh and not changed:
         os.utime(destination)
         changed = True
@@ -1434,6 +1459,64 @@ def _contrast_report(palette: Mapping[str, Color]) -> list[tuple[str, float]]:
     return report
 
 
+def _telegram_processes() -> list[int]:
+    """PIDs of running Telegram Desktop instances, without spawning a shell."""
+    found: list[int] = []
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.isdigit():
+            continue
+        try:
+            name = Path(f"/proc/{entry}/comm").read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        if name == "Telegram":
+            found.append(int(entry))
+    return found
+
+
+def telegram_watch_inodes(pid: int) -> set[int]:
+    """Inode numbers a process has an inotify watch on (Linux)."""
+    inodes: set[int] = set()
+    for fdinfo in Path(f"/proc/{pid}/fdinfo").glob("*"):
+        try:
+            text = fdinfo.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        for match in re.finditer(r"inotify wd:[0-9a-f]+ ino:([0-9a-f]+)", text):
+            inodes.add(int(match.group(1), 16))
+    return inodes
+
+
+def command_verify() -> int:
+    path = output_path()
+    try:
+        inode = path.stat().st_ino
+    except OSError as error:
+        print(f"{PROG}: no generated theme at {path}: {error}", file=sys.stderr)
+        return 1
+    pids = _telegram_processes()
+    if not pids:
+        print("Telegram is not running. The next launch reads the theme file.")
+        return 0
+    watching = [pid for pid in pids if inode in telegram_watch_inodes(pid)]
+    if watching:
+        print(f"OK: Telegram (pid {', '.join(map(str, watching))}) is watching {path} (inode {inode}).")
+        return 0
+    print(
+        "Telegram is not watching the generated theme.\n"
+        "Import it once and keep the changes:\n"
+        "  Settings > Chat Settings > type  loadcolors  > choose\n"
+        f"  {path}\n"
+        "Do not use the theme editor's \"Save theme\": that uploads a cloud theme.",
+        file=sys.stderr,
+    )
+    return 1
+
+
 def command_status() -> int:
     path = output_path()
     config = load_config(config_path())
@@ -1457,6 +1540,13 @@ def command_status() -> int:
     renderer = _first_tool(MAGICK) or _first_tool(FFMPEG)
     print(f"wallpaper:  {wallpaper}{'' if wallpaper.exists() else ' (missing)'}")
     print(f"renderer:   {renderer or 'none (solid backgrounds only)'}")
+    pids = _telegram_processes()
+    if not pids:
+        print("telegram:   not running")
+    elif path.exists() and path.stat().st_ino in telegram_watch_inodes(pids[0]):
+        print("telegram:   watching the theme file")
+    else:
+        print("telegram:   not watching (run --verify, then re-import the file)")
     return 0
 
 
@@ -1472,6 +1562,7 @@ def parse_arguments(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--background", choices=BACKGROUND_MODES, help="chat background mode (saved to config)")
     parser.add_argument("--refresh", action="store_true", help="rewrite the theme file even if unchanged")
     parser.add_argument("--status", action="store_true", help="show theme, config and generated file")
+    parser.add_argument("--verify", action="store_true", help="check whether Telegram watches the theme file")
     parser.add_argument("--stdout", action="store_true", help="print the palette instead of writing it")
     parser.add_argument("--theme-dir", type=Path, help="directory holding the staged colors.toml")
     parser.add_argument("--quiet", action="store_true", help="only report errors")
@@ -1485,6 +1576,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.status:
             return command_status()
+        if arguments.verify:
+            return command_verify()
 
         config = load_config(config_path())
         mode = arguments.background or config["background"]

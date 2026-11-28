@@ -132,6 +132,7 @@ Installed. One-time activation in Telegram:
   4. Turn Auto-night mode off, or Telegram will replace the theme at night.
 
 After that, every \`omarchy theme set\` updates a running Telegram.
+Confirm it: $bin_dir/$BIN_NAME --verify
 
 Background mode: $("$bin_dir/$BIN_NAME" --status | awk '/^background:/ {print $2}')
 Check with:      $bin_dir/$BIN_NAME --status
