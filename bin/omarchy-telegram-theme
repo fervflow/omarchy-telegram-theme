@@ -76,8 +76,13 @@ VERBATIM_PREFIXES = (
 # Neutral colours closer than this to pure black/white are treated as overlays
 # and left alone: a dark theme's rgba(255,255,255,.2) must stay white, not be
 # remapped onto the light end of the palette.
-OVERLAY_CHROMA = 0.10
 OVERLAY_EXTREMES = (0.12, 0.88)
+
+# Telegram's dark palette is not literally grey: #17212b is a blue-grey with
+# HSL saturation 0.30, yet it is a surface, not a colour. HSL saturation lies
+# about dark colours, so neutrality is decided in CIELAB chroma instead.
+# Genuine Telegram accents sit above 30, muted text around 14-19.
+NEUTRAL_CHROMA = 22.0
 
 
 class ThemeError(Exception):
@@ -164,14 +169,31 @@ def contrast(first: Color, second: Color) -> float:
     return (high + 0.05) / (low + 0.05)
 
 
-def lab_lightness(color: Color) -> float:
-    """CIELAB L* (0..100): perceptually uniform, unlike raw luminance."""
+def lab(color: Color) -> tuple[float, float, float]:
+    """CIELAB (D65): L*, a*, b*."""
     r, g, b = (_linear(c) for c in color.rgb)
+    x = (0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.95047
     y = 0.2126 * r + 0.7152 * g + 0.0722 * b
+    z = (0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.08883
     epsilon = 216 / 24389
     kappa = 24389 / 27
-    f = y ** (1 / 3) if y > epsilon else (kappa * y + 16) / 116
-    return 116 * f - 16
+
+    def f(value: float) -> float:
+        return value ** (1 / 3) if value > epsilon else (kappa * value + 16) / 116
+
+    fx, fy, fz = f(x), f(y), f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
+
+
+def lab_lightness(color: Color) -> float:
+    """CIELAB L* (0..100): perceptually uniform, unlike raw luminance."""
+    return lab(color)[0]
+
+
+def chroma(color: Color) -> float:
+    """CIELAB chroma: how far a colour is from grey, independent of lightness."""
+    _, a, b = lab(color)
+    return (a * a + b * b) ** 0.5
 
 
 def hsl(color: Color) -> tuple[float, float, float]:
@@ -454,7 +476,7 @@ def _best_on(background: Color, candidates: Sequence[Color]) -> Color:
 
 
 def _is_neutral(color: Color) -> bool:
-    return hsl(color)[1] <= 0.08
+    return chroma(color) <= NEUTRAL_CHROMA
 
 
 def _is_overlay(color: Color) -> bool:
@@ -719,6 +741,17 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "introCoverPlaneInner": mix(accent, fg, 0.30),
         "introCoverPlaneOuter": mix(accent, fg, 0.60),
         "introCoverPlaneTop": accent_fg,
+    })
+
+    # ---- Main menu drawer ----------------------------------------------
+    main_menu_cover = mix(bg, accent, 0.18)
+    main_menu_cloud = mix(bg, accent, 0.28)
+    palette.update({
+        "mainMenuBg": bg,
+        "mainMenuCoverBg": main_menu_cover,
+        "mainMenuCoverFg": _ensure_on(fg, main_menu_cover),
+        "mainMenuCloudBg": main_menu_cloud,
+        "mainMenuCloudFg": _ensure_on(fg, main_menu_cloud, 3.0),
     })
 
     # ---- Chat list and sidebar -----------------------------------------

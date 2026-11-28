@@ -202,6 +202,34 @@ class PaletteTests(Sandbox):
         self.assertLess(palette["scrollBarBg"].a, 255)
         self.assertEqual(palette["msgInShadow"].a, 0)
 
+    def test_main_menu_is_a_surface_not_the_accent(self) -> None:
+        """Telegram's #17212b is a blue-grey surface, not a colour.
+
+        HSL saturation classified it as chromatic and turned the whole main
+        menu drawer accent-blue in dark themes.
+        """
+        for toml in (DARK_THEME, LIGHT_THEME):
+            self.write_theme(toml)
+            theme = omtg.parse_theme_file(self.theme_dir / "colors.toml")
+            palette = self.build()
+            with self.subTest(toml=toml.splitlines()[1]):
+                self.assertEqual(palette["mainMenuBg"], theme.background)
+                self.assertLess(
+                    omtg.contrast(palette["mainMenuCoverBg"], theme.background), 3.0,
+                    "cover should stay close to the background",
+                )
+                self.assertNotEqual(palette["mainMenuBg"], theme.accent)
+
+    def test_telegram_navy_is_neutral_but_blue_is_not(self) -> None:
+        navy = omtg.parse_color("#17212b")
+        hover = omtg.parse_color("#232e3c")
+        telegram_blue = omtg.parse_color("#276899")
+        tokyo_muted = omtg.parse_color("#596583")
+        self.assertTrue(omtg._is_neutral(navy))
+        self.assertTrue(omtg._is_neutral(hover))
+        self.assertTrue(omtg._is_neutral(tokyo_muted))
+        self.assertFalse(omtg._is_neutral(telegram_blue))
+
     def test_missing_required_key_is_rejected(self) -> None:
         self.write_theme('mode = "dark"\nbackground = "#000000"\n')
         with self.assertRaises(omtg.ThemeError):
