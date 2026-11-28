@@ -269,21 +269,51 @@ def muted_tone(color: Color, amount: float) -> Color:
     return mix(color, Color(grey, grey, grey), amount)
 
 
-def badge_pair(accent: Color, accent_foreground: Color, background: Color) -> tuple[Color, Color]:
-    """Text and muted fill for a count badge drawn on `accent`.
+def muted_badge_fill(accent: Color, foreground: Color, parent: Color) -> Color | None:
+    """The most faded fill that still reads with the shared badge text.
 
-    Telegram paints the normal and muted unread badges with one text colour
-    (`dialogsUnreadFg`, `sideBarBadgeFg`), and the accent is often nearly as
-    bright as the text. Pick a text colour that reads on the accent, then pick
-    the most muted fill that keeps that same text readable.
+    Telegram paints both badge states with one text colour, so the muted fill
+    cannot simply be darkened. Fading it toward the surface it sits on (the
+    sidebar, the chat row) keeps the text readable while making the muted
+    state unmistakably quieter than the accent-coloured one.
     """
-    candidates = (accent_foreground, Color(255, 255, 255), Color(0, 0, 0), background)
-    for amount in (0.65, 0.50, 0.35, 0.20, 0.0):
-        fill = muted_tone(accent, amount)
-        for candidate in candidates:
-            if contrast(candidate, accent) >= 4.5 and contrast(candidate, fill) >= 4.5:
-                return candidate, fill
-    return accent_foreground, accent
+    best: Color | None = None
+    best_fade = float("inf")
+    for desaturate in (0.0, 0.2, 0.4, 0.6, 0.8):
+        base = muted_tone(accent, desaturate)
+        # Fading toward the row is the natural "muted" direction. When the
+        # shared text colour blocks it (a grey accent on a black theme), the
+        # opposite extreme can still give a distinct, readable fill.
+        for target in (parent, Color(255, 255, 255), Color(0, 0, 0)):
+            for step in range(1, 20):
+                candidate = mix(base, target, step / 20)
+                if contrast(foreground, candidate) < 4.5:
+                    continue
+                # Must be distinguishable from the accent and visible on the row.
+                if delta_e(candidate, accent) < 15.0 or delta_e(candidate, parent) < 8.0:
+                    continue
+                fade = delta_e(candidate, parent)
+                if fade < best_fade:
+                    best, best_fade = candidate, fade
+    return best
+
+
+def badge_pair(accent: Color, accent_foreground: Color, parent: Color) -> tuple[Color, Color]:
+    """Text and muted fill for count badges drawn on `accent`.
+
+    The normal badge keeps the theme accent; the muted one fades toward
+    `parent`, as far as the shared text colour allows, so the two states stay
+    distinguishable even when the accent is nearly achromatic (Kanagawa).
+    """
+    candidates = (accent_foreground, Color(255, 255, 255), Color(0, 0, 0), parent)
+    for candidate in candidates:
+        if contrast(candidate, accent) < 4.5:
+            continue
+        fill = muted_badge_fill(accent, candidate, parent)
+        if fill is not None and delta_e(fill, accent) >= 15.0:
+            return candidate, fill
+    # Last resort: keep the accent and desaturate it.
+    return accent_foreground, muted_tone(accent, 0.6)
 
 
 def contrast_pairs() -> list[tuple[str, str, float, str | None]]:
@@ -963,6 +993,7 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
     })
 
     badge_fg, badge_muted = badge_pair(accent, accent_fg, bg)
+    sidebar_fg, sidebar_muted = badge_pair(accent, accent_fg, theme.darker_background)
     tray_fg, tray_muted = badge_pair(red, _best_on(red, (Color(255, 255, 255), Color(0, 0, 0))), bg)
     muted_badge_active = accent_fg
     for amount in (0.25, 0.15, 0.05):
@@ -1032,8 +1063,8 @@ def build_theme_colors(theme: Theme, base_day: Mapping[str, Color], base_night: 
         "sideBarIconFg": muted_text,
         "sideBarIconFgActive": _ensure_on(accent, surface, 3.0),
         "sideBarBadgeBg": accent,
-        "sideBarBadgeBgMuted": badge_muted,
-        "sideBarBadgeFg": badge_fg,
+        "sideBarBadgeBgMuted": sidebar_muted,
+        "sideBarBadgeFg": sidebar_fg,
         "emojiPanBg": bg,
         "emojiPanCategories": bg,
         "emojiPanHeaderFg": muted,

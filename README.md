@@ -26,8 +26,9 @@ itself within a second and a fresh launch reads the same file.
 - **Enforced readability**: every semantic text/background pair is measured and
   the nearest sufficient colour substituted when a theme would put light text
   on a light badge, dark timestamps on a mid-tone bubble, and so on. Muted
-  counts keep one text colour on both badge fills, so the muted badge is
-  desaturated rather than darkened into unreadability.
+  counts keep one text colour on both badge fills, so the muted fill fades
+  toward the row behind it, with a guaranteed perceptual gap (ΔE ≥ 15) from
+  the accent so muted and non-muted badges stay distinguishable.
 - **Live updates** in a running Telegram (the theme file is rewritten in place
   and Telegram's file watcher applies it).
 - **Four chat background modes**: blurred wallpaper (default), wallpaper as-is,
@@ -153,7 +154,8 @@ and obscure dialogs cannot fall back to stock blue. It then:
    and substitutes the perceptually nearest colour that reaches the target
    (CIELAB ΔE). Shared foregrounds — the normal and muted unread badges use
    one text colour — are solved together rather than oscillating between
-   black and white.
+   black and white, and the muted fill is the most faded colour that still
+   reads, at least ΔE 15 away from the accent.
 
 `--verbose` names the keys that were adjusted. `--audit` prints every pair and
 its final ratio, and exits non-zero if any pair is still under target.

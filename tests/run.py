@@ -209,6 +209,13 @@ class PaletteTests(Sandbox):
                 self.assertGreaterEqual(omtg.contrast(palette["dialogsUnreadFg"], palette["dialogsUnreadBg"]), 4.5)
                 self.assertGreaterEqual(omtg.contrast(palette["dialogsUnreadFg"], palette["dialogsUnreadBgMuted"]), 4.5)
                 self.assertGreaterEqual(omtg.contrast(palette["trayCounterFg"], palette["trayCounterBg"]), 4.5)
+                # Muted and normal badges must be tellable apart (CIELAB dE).
+                self.assertGreaterEqual(
+                    omtg.delta_e(palette["sideBarBadgeBg"], palette["sideBarBadgeBgMuted"]), 12.0
+                )
+                self.assertGreaterEqual(
+                    omtg.delta_e(palette["dialogsUnreadBg"], palette["dialogsUnreadBgMuted"]), 12.0
+                )
                 for fg, bg in (("msgInDateFg", "msgInBg"), ("msgOutDateFg", "msgOutBg")):
                     self.assertGreaterEqual(
                         omtg.contrast(palette[fg], palette[bg]), 3.0,
