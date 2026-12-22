@@ -18,6 +18,135 @@ itself within a second and a fresh launch reads the same file.
         └──> ~/.local/state/omarchy-telegram/Omarchy.tdesktop-palette  <── Telegram's file watcher
 ```
 
+## Quick start
+
+**Requirements**
+
+- Omarchy 4.x with a working `theme-set` hook directory
+- Native Telegram Desktop (pacman `telegram-desktop`)
+- Python 3.11 or newer
+- Optional: ImageMagick (`magick` or `convert`) or `ffmpeg` for the wallpaper
+  background modes. Without either, the generator falls back to a solid colour.
+
+Flatpak Telegram runs in a sandbox and may not be allowed to read the generated
+file; native Telegram is the supported installation.
+
+### 1. Clone the repository
+
+Clone it anywhere you like. The installer copies what it needs into your XDG
+user directories, so the checkout can be removed afterwards.
+
+HTTPS:
+
+```bash
+git clone https://github.com/fervflow/omarchy-telegram-theme.git
+cd omarchy-telegram-theme
+```
+
+SSH:
+
+```bash
+git clone git@github.com:fervflow/omarchy-telegram-theme.git
+cd omarchy-telegram-theme
+```
+
+### 2. Run the installer
+
+```bash
+./install.sh
+```
+
+On a terminal this opens a menu where you can:
+
+- **Install / reconfigure** — choose the chat background mode and whether to
+  install the automatic `theme-set` hook, then review and apply.
+- **Uninstall** — remove the integration, optionally with its generated theme,
+  settings and cache.
+
+When you run it again, your current choices are preselected and only what
+changed is applied. Re-running with the same choices writes nothing.
+
+### 3. Import the theme in Telegram once
+
+Telegram keeps custom themes in its encrypted storage, so this step cannot be
+scripted or done by the installer.
+
+1. Focus the Settings screen and type **`loadcolors`** (the most reliable path),
+   or use **Settings → Chat Settings → Create new theme → “Import existing
+   theme”**.
+2. Choose:
+
+   ```
+   ~/.local/state/omarchy-telegram/Omarchy.tdesktop-palette
+   ```
+
+   In the file picker, <kbd>Ctrl</kbd>+<kbd>L</kbd> opens a path field and
+   <kbd>Ctrl</kbd>+<kbd>H</kbd> shows hidden folders.
+3. Click **“Keep changes”** before the 16-second countdown reverts the preview.
+4. Turn **Auto-night mode off** (Settings → Chat Settings). Telegram otherwise
+   replaces custom themes with its stock night theme.
+
+Do *not* use the theme editor's “Save theme”: that uploads a cloud theme
+instead of keeping the local file.
+
+Verify that Telegram is watching the generated file (with Telegram running):
+
+```bash
+omarchy-telegram-theme --verify
+# OK: Telegram (pid 12345) is watching ... (inode 1024497)
+```
+
+### 4. Use it
+
+```bash
+omarchy theme set tokyo-day     # Telegram follows, live
+omarchy theme set catppuccin   # and back
+```
+
+The Telegram import is the only manual step. From then on every Omarchy theme
+switch updates a running Telegram.
+
+## Reconfiguring, updating and uninstalling
+
+- **Reconfigure or change options:** run `./install.sh` again and choose
+  *Install / reconfigure* (shown as *Reconfigure / update* once installed).
+  Existing choices are preselected and only changed files/settings are written.
+- **Update after `git pull`:** run `./install.sh` again. Your settings are
+  preserved.
+- **Uninstall:** run `./install.sh` and choose *Uninstall*, or use the
+  standalone script:
+
+  ```bash
+  ./uninstall.sh            # remove hook + command, keep theme file and settings
+  ./uninstall.sh --purge    # also remove generated theme, settings and cache
+  ```
+
+  Select another theme in Telegram before `--purge`, otherwise Telegram keeps
+  pointing at a file that no longer exists (harmless, but the colours stick).
+
+## Installer options
+
+| Option | Effect |
+| --- | --- |
+| `--background MODE` | `blur` (default), `image`, `solid` or `keep` |
+| `--hook` | install or keep the `theme-set` hook |
+| `--no-hook` | remove our `theme-set` hook if installed |
+| `--yes`, `-y` | no prompts; apply flags and current/default choices |
+| `-h`, `--help` | show usage |
+
+- On a terminal with no option flags, `./install.sh` opens the interactive
+  menu. It uses `gum` when available and plain numbered prompts otherwise.
+- Passing `--background`, `--hook` or `--no-hook` skips prompts and changes only
+  what you asked for; unspecified options keep their current value (fresh
+  installs default to `blur` and the hook enabled).
+- When stdin is not a terminal, prompts are skipped automatically.
+
+```bash
+./install.sh --background solid                  # change background only
+./install.sh --background image --no-hook        # set both options
+./install.sh --yes                               # accept current/default choices
+```
+
 ## Features
 
 - **Full palette sync**, not just light/dark: window chrome, chat list, sidebar,
@@ -37,77 +166,8 @@ itself within a second and a fresh launch reads the same file.
   cloned themes (it reads the staged palette, not the theme source).
 - **No sudo, no network, no external packages** — Python 3.11+ standard library
   only. `magick`/`ffmpeg` are optional and only used for wallpaper backgrounds.
-- **Small and auditable**: one self-contained stdlib command, one five-line
-  hook, two vendored palette templates.
-
-## Requirements
-
-- Omarchy 4.x with a working `theme-set` hook directory
-- Native Telegram Desktop (pacman `telegram-desktop`)
-- Python 3.11 or newer
-- Optional: ImageMagick (`magick` or `convert`) or `ffmpeg`, for the wallpaper
-  background modes. Without either, the generator falls back to a solid colour.
-
-Flatpak Telegram runs in a sandbox and may not be allowed to read the generated
-file; native Telegram is the supported installation.
-
-## Install
-
-```bash
-git clone <this-repo> ~/Projects/omarchy-telegram-theme
-cd ~/Projects/omarchy-telegram-theme
-./install.sh
-```
-
-Options:
-
-```bash
-./install.sh --background solid     # blur (default), image, solid, keep
-./install.sh --no-hook              # command only, no theme-set hook
-```
-
-The installer copies the command to `~/.local/bin`, the palette templates to
-`~/.local/share/omarchy-telegram`, installs the hook through
-`omarchy hook install theme-set`, writes `~/.config/omarchy-telegram/config.json`
-if it does not exist, and generates the first theme file.
-
-## One-time activation in Telegram
-
-Telegram keeps custom themes in its encrypted storage, so this step cannot be
-scripted or done by the installer.
-
-1. Focus the Settings screen and type **`loadcolors`** (the most reliable path),
-   or use **Settings → Chat Settings → Create new theme → “Import existing
-   theme”**. Do *not* use the theme editor's “Save theme”: that uploads a cloud
-   theme instead of keeping the local file.
-2. Choose:
-
-   ```
-   ~/.local/state/omarchy-telegram/Omarchy.tdesktop-palette
-   ```
-
-   In the file picker, <kbd>Ctrl</kbd>+<kbd>L</kbd> opens a path field and
-   <kbd>Ctrl</kbd>+<kbd>H</kbd> shows hidden folders.
-3. Click **“Keep changes”** before the 16-second countdown reverts the preview.
-4. Turn **Auto-night mode off** (Settings → Chat Settings). Telegram otherwise
-   replaces custom themes with its stock night theme.
-
-Verify that Telegram is actually watching the file:
-
-```bash
-omarchy-telegram-theme --verify
-# OK: Telegram (pid 12345) is watching ... (inode 1024497)
-```
-
-`--status` shows the same information. If it says "not watching", the import
-went through Telegram's editor or a cloud theme: re-import with `loadcolors`.
-
-That is the only manual step. From then on:
-
-```bash
-omarchy theme set tokyo-day     # Telegram follows, live
-omarchy theme set catppuccin   # and back
-```
+- **Small and auditable**: one self-contained stdlib command, one small hook,
+  two vendored palette templates.
 
 ## Commands
 
@@ -137,6 +197,34 @@ Background modes:
 Rendered wallpapers are cached in `~/.cache/omarchy-telegram/`, keyed by file
 path, mtime and size, so switching back to a wallpaper is instant.
 
+## Troubleshooting and notes
+
+- **`--verify` says “not watching”:** the import went through Telegram's editor
+  or a cloud theme. Re-import with `loadcolors`; the file picker path is
+  `~/.local/state/omarchy-telegram/Omarchy.tdesktop-palette`.
+- **`--verify` says Telegram is not running:** the watcher cannot be checked
+  while Telegram is closed. Open Telegram and run `--verify` again; if you have
+  never imported the theme, follow step 3 above.
+- **Auto-night mode:** turn it off in Settings → Chat Settings, or Telegram
+  replaces the custom theme with its stock night theme.
+- **Picking another theme inside Telegram** detaches the file watcher; import
+  the generated file again to resume syncing. `--verify` tells you where you
+  stand.
+- **Background-only changes:** Omarchy has no hook for `omarchy theme bg next`,
+  so a wallpaper change that is not part of a theme switch reaches Telegram on
+  the next theme set or with `omarchy-telegram-theme --refresh`.
+- **Chat themes:** per-chat cloud themes in Telegram override message colours
+  inside those chats. That is Telegram behaviour, not a mapping bug.
+- **Flatpak Telegram** runs in a sandbox and may not be allowed to read the
+  generated file. Native Telegram is the supported installation.
+- **The file is rewritten in place**, so its inode never changes and Telegram's
+  watcher survives every update. A `rename()` would leave the watch on a
+  deleted inode.
+- **Telegram updates** may add palette keys. Unknown keys are ignored; the
+  remaining palette stays valid.
+- Theme switching takes roughly 0.6 s longer the first time a new wallpaper is
+  rendered (0.3 s without blur); cached afterwards.
+
 ## How the mapping works
 
 The generator starts from Telegram's own day/night palette so every key exists
@@ -160,34 +248,6 @@ and obscure dialogs cannot fall back to stock blue. It then:
 `--verbose` names the keys that were adjusted. `--audit` prints every pair and
 its final ratio, and exits non-zero if any pair is still under target.
 
-## Notes and limitations
-
-- **Background-only changes:** Omarchy has no hook for `omarchy theme bg next`,
-  so a wallpaper change that is not part of a theme switch reaches Telegram on
-  the next theme set or with `omarchy-telegram-theme --refresh`.
-- **Chat themes:** per-chat cloud themes in Telegram override message colours
-  inside those chats. That is Telegram behaviour, not a mapping bug.
-- **Picking another theme inside Telegram** detaches the file watcher; import
-  the generated file again to resume syncing. `--verify` tells you where you
-  stand.
-- **The file is rewritten in place**, so its inode never changes and Telegram's
-  watcher survives every update. A `rename()` would leave the watch on a
-  deleted inode.
-- **Telegram updates** may add palette keys. Unknown keys are ignored; the
-  remaining palette stays valid.
-- Theme switching takes roughly 0.6 s longer the first time a new wallpaper is
-  rendered (0.3 s without blur); cached afterwards.
-
-## Uninstall
-
-```bash
-./uninstall.sh            # remove hook + command, keep theme file and settings
-./uninstall.sh --purge    # also remove generated theme, settings and cache
-```
-
-Select another theme in Telegram before `--purge`, otherwise Telegram keeps
-pointing at a file that no longer exists (harmless, but the colours stick).
-
 ## Development
 
 ```bash
@@ -197,7 +257,7 @@ python3 tests/run.py -v
 The tests use only `unittest`, temporary XDG directories and the vendored
 palettes. They cover palette validity, contrast in light and dark themes,
 idempotent writes, all four background modes, wallpaper/renderer fallback,
-deterministic ZIP output and config round-tripping.
+deterministic ZIP output, config round-tripping and installer idempotence.
 
 Layout:
 
