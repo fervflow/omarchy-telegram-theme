@@ -1753,21 +1753,33 @@ def command_verify() -> int:
         inode = path.stat().st_ino
     except OSError as error:
         print(f"{PROG}: no generated theme at {path}: {error}", file=sys.stderr)
+        print("Run omarchy-telegram-theme (or ./install.sh) to generate it first.", file=sys.stderr)
         return 1
     pids = _telegram_processes()
     if not pids:
-        print("Telegram is not running. The next launch reads the theme file.")
-        return 0
+        print(
+            "Telegram is not running, so the theme file watch cannot be checked.\n"
+            "If this is a first-time setup, open Telegram and import the theme:\n"
+            "  1. Focus Settings and type  loadcolors\n"
+            "     (or Settings > Chat Settings > Create new theme > Import existing theme)\n"
+            f"  2. Choose: {path}\n"
+            "  3. Click \"Keep changes\" before the countdown ends, then turn Auto-night mode off.\n"
+            f"Then run this check again while Telegram is open: {PROG} --verify"
+        )
+        return 1
     watching = [pid for pid in pids if inode in telegram_watch_inodes(pid)]
     if watching:
         print(f"OK: Telegram (pid {', '.join(map(str, watching))}) is watching {path} (inode {inode}).")
         return 0
     print(
         "Telegram is not watching the generated theme.\n"
-        "Import it once and keep the changes:\n"
-        "  Settings > Chat Settings > type  loadcolors  > choose\n"
-        f"  {path}\n"
-        "Do not use the theme editor's \"Save theme\": that uploads a cloud theme.",
+        "Import it once with the file picker:\n"
+        "  1. Focus Settings and type  loadcolors\n"
+        "     (or Settings > Chat Settings > Create new theme > Import existing theme)\n"
+        f"  2. Choose: {path}\n"
+        "  3. Click \"Keep changes\" before the countdown ends, then turn Auto-night mode off.\n"
+        "Do not use the theme editor's \"Save theme\": that uploads a cloud theme.\n"
+        f"Then run: {PROG} --verify",
         file=sys.stderr,
     )
     return 1

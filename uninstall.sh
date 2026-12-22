@@ -16,7 +16,7 @@ data_dir="${XDG_DATA_HOME:-$HOME/.local/share}/omarchy-telegram"
 config_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy-telegram"
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/omarchy-telegram"
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/omarchy-telegram"
-hook_dir="${XDG_CONFIG_HOME:-$HOME/.config}/omarchy/hooks/theme-set.d"
+hook_dir="$HOME/.config/omarchy/hooks/theme-set.d"
 theme_file="$state_dir/Omarchy.tdesktop-palette"
 
 purge=0

@@ -14,9 +14,13 @@ import importlib.util
 import io
 import json
 import os
+import pty
+import select
 import struct
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 import zlib
@@ -444,6 +448,298 @@ class ColourTests(unittest.TestCase):
         background = omtg.parse_color("#000000")
         composited = omtg.over(overlay, background)
         self.assertLess(composited.r, 0x60)
+
+
+FAKE_GUM = r"""#!/usr/bin/env bash
+set -euo pipefail
+cmd=${1:-}
+shift || true
+case $cmd in
+  choose)
+    header=""
+    while (( $# )); do
+      case $1 in
+        --header) header=$2; shift 2 ;;
+        --selected|--height) shift 2 ;;
+        *) shift ;;
+      esac
+    done
+    case $header in
+      "What would you like to do?") printf '%s\n' "${FAKE_MENU:?}" ;;
+      "Chat background") printf '%s\n' "${FAKE_BACKGROUND:?}" ;;
+      "Automatic theme sync") printf '%s\n' "${FAKE_HOOK:?}" ;;
+      *) exit 1 ;;
+    esac
+    ;;
+  confirm)
+    exit "${FAKE_CONFIRM:-0}"
+    ;;
+  *) exit 1 ;;
+esac
+"""
+
+
+class InstallerTests(unittest.TestCase):
+    """install.sh runs end-to-end against a sandbox HOME."""
+
+    def setUp(self) -> None:
+        self._temporary = tempfile.TemporaryDirectory(prefix="omtg-installer-")
+        self.addCleanup(self._temporary.cleanup)
+        self.home = Path(self._temporary.name)
+        self.theme_dir = self.home / "theme"
+        self.theme_dir.mkdir()
+        (self.theme_dir / "colors.toml").write_text(DARK_THEME, encoding="utf-8")
+        self.env = os.environ.copy()
+        self.env.update(
+            {
+                "HOME": str(self.home),
+                "XDG_BIN_HOME": str(self.home / "bin"),
+                "XDG_DATA_HOME": str(self.home / "data"),
+                "XDG_STATE_HOME": str(self.home / "state"),
+                "XDG_CONFIG_HOME": str(self.home / "config"),
+                "XDG_CACHE_HOME": str(self.home / "cache"),
+                "OMARCHY_THEME_DIR": str(self.theme_dir),
+                "OMARCHY_BACKGROUND": str(self.home / "no-such-wallpaper"),
+            }
+        )
+        self.bin_path = self.home / "bin" / "omarchy-telegram-theme"
+        self.data_dir = self.home / "data" / "omarchy-telegram"
+        self.config_file = self.home / "config" / "omarchy-telegram" / "config.json"
+        self.theme_file = self.home / "state" / "omarchy-telegram" / "Omarchy.tdesktop-palette"
+        self.hook_file = (
+            self.home / ".config" / "omarchy" / "hooks" / "theme-set.d" / "50-telegram-theme"
+        )
+
+    def install(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+        merged = self.env.copy()
+        if env:
+            merged.update(env)
+        return subprocess.run(
+            [str(ROOT / "install.sh"), *args],
+            cwd=self.home,
+            env=merged,
+            input="",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=120,
+            check=False,
+        )
+
+    def uninstall(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(ROOT / "uninstall.sh"), *args],
+            cwd=self.home,
+            env=self.env,
+            input="",
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def snapshot(self, *paths: Path) -> dict[Path, tuple[int, int, bytes]]:
+        return {
+            path: (path.stat().st_ino, path.stat().st_mtime_ns, path.read_bytes())
+            for path in paths
+        }
+
+    def run_install_tty(self, env: dict[str, str]) -> tuple[int, str]:
+        """Run the interactive installer against a pseudo-terminal + fake gum."""
+        fake_bin = self.home / "fakebin"
+        fake_bin.mkdir(exist_ok=True)
+        gum = fake_bin / "gum"
+        gum.write_text(FAKE_GUM, encoding="utf-8")
+        gum.chmod(0o755)
+        merged = self.env.copy()
+        merged["PATH"] = f"{fake_bin}:{merged['PATH']}"
+        merged.update(env)
+        master, slave = pty.openpty()
+        process = subprocess.Popen(
+            [str(ROOT / "install.sh")],
+            cwd=self.home,
+            env=merged,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            close_fds=True,
+        )
+        os.close(slave)
+        output = bytearray()
+        deadline = time.monotonic() + 120
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    process.kill()
+                    self.fail("interactive installer timed out")
+                ready, _, _ = select.select([master], [], [], min(remaining, 0.2))
+                if ready:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    output.extend(chunk)
+                elif process.poll() is not None:
+                    break
+            returncode = process.wait(timeout=10)
+        finally:
+            os.close(master)
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        return returncode, output.decode("utf-8", "replace")
+
+    def test_install_with_flags_is_idempotent(self) -> None:
+        first = self.install("--background", "solid", "--no-hook")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(self.bin_path.is_file())
+        self.assertTrue((self.data_dir / "base-day.tdesktop-theme").is_file())
+        self.assertTrue((self.data_dir / "base-night.tdesktop-theme").is_file())
+        self.assertEqual(
+            json.loads(self.config_file.read_text(encoding="utf-8")),
+            {"background": "solid"},
+        )
+        self.assertTrue(self.theme_file.read_bytes().startswith(b"PK\x03\x04"))
+        self.assertFalse(self.hook_file.exists())
+
+        tracked = (
+            self.bin_path,
+            self.data_dir / "base-day.tdesktop-theme",
+            self.data_dir / "base-night.tdesktop-theme",
+            self.config_file,
+            self.theme_file,
+        )
+        before = self.snapshot(*tracked)
+        second = self.install("--background", "solid", "--no-hook")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.snapshot(*tracked), before)
+        self.assertIn("unchanged", second.stdout)
+
+    def test_hook_install_reinstall_and_removal(self) -> None:
+        first = self.install("--background", "keep", "--hook")
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertTrue(self.hook_file.is_file())
+        self.assertEqual(self.hook_file.stat().st_mode & 0o777, 0o755)
+        other_hook = self.hook_file.parent / "other-hook"
+        other_hook.write_text("keep me\n", encoding="utf-8")
+        before = self.snapshot(self.hook_file)
+
+        second = self.install("--background", "keep", "--hook")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertEqual(self.snapshot(self.hook_file), before)
+
+        removed = self.install("--background", "keep", "--no-hook")
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertFalse(self.hook_file.exists())
+        self.assertTrue(other_hook.exists())
+        self.assertTrue(self.bin_path.is_file())
+
+    def test_reconfigure_preserves_unrelated_config(self) -> None:
+        self.config_file.parent.mkdir(parents=True, exist_ok=True)
+        self.config_file.write_text(
+            json.dumps({"background": "blur", "future": {"accent": "#fff"}}),
+            encoding="utf-8",
+        )
+        result = self.install("--background", "image", "--no-hook")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(self.config_file.read_text(encoding="utf-8")),
+            {"background": "image", "future": {"accent": "#fff"}},
+        )
+
+    def test_yes_uses_defaults_on_fresh_install(self) -> None:
+        result = self.install("--yes")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            json.loads(self.config_file.read_text(encoding="utf-8"))["background"],
+            "blur",
+        )
+        self.assertTrue(self.hook_file.is_file())
+
+    def test_help_and_invalid_options(self) -> None:
+        help_result = self.install("--help")
+        self.assertEqual(help_result.returncode, 0)
+        self.assertIn("--background", help_result.stdout)
+        bad = self.install("--background", "plaid")
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertFalse(self.bin_path.exists())
+
+    def test_uninstall_keeps_then_purges(self) -> None:
+        self.assertEqual(self.install("--background", "solid", "--hook").returncode, 0)
+        kept = self.uninstall()
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertFalse(self.bin_path.exists())
+        self.assertFalse(self.hook_file.exists())
+        self.assertTrue(self.theme_file.exists())
+        self.assertTrue(self.config_file.exists())
+
+        self.assertEqual(self.install("--background", "solid", "--hook").returncode, 0)
+        cache_file = self.home / "cache" / "omarchy-telegram" / "cached.jpg"
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_bytes(b"cache")
+        purged = self.uninstall("--purge", "--yes")
+        self.assertEqual(purged.returncode, 0, purged.stderr)
+        self.assertFalse(self.theme_file.exists())
+        self.assertFalse(self.config_file.exists())
+        self.assertFalse(cache_file.exists())
+
+    def test_tui_reconfigures_with_current_choices(self) -> None:
+        self.assertEqual(self.install("--background", "keep", "--no-hook").returncode, 0)
+        returncode, output = self.run_install_tty(
+            {
+                "FAKE_MENU": "Reconfigure / update",
+                "FAKE_BACKGROUND": "solid — Solid theme background colour",
+                "FAKE_HOOK": "yes — Update Telegram automatically on every omarchy theme set",
+                "FAKE_CONFIRM": "0",
+            }
+        )
+        self.assertEqual(returncode, 0, output)
+        self.assertEqual(
+            json.loads(self.config_file.read_text(encoding="utf-8"))["background"],
+            "solid",
+        )
+        self.assertTrue(self.hook_file.is_file())
+
+    def test_tui_main_menu_uninstall(self) -> None:
+        self.assertEqual(self.install("--background", "solid", "--hook").returncode, 0)
+        returncode, output = self.run_install_tty(
+            {
+                "FAKE_MENU": "Uninstall",
+                "FAKE_CONFIRM": "1",
+            }
+        )
+        self.assertEqual(returncode, 0, output)
+        self.assertFalse(self.bin_path.exists())
+        self.assertFalse(self.hook_file.exists())
+        self.assertTrue(self.theme_file.exists())
+
+    def test_tui_main_menu_uninstall_purge(self) -> None:
+        self.assertEqual(self.install("--background", "solid", "--hook").returncode, 0)
+        returncode, output = self.run_install_tty(
+            {
+                "FAKE_MENU": "Uninstall",
+                "FAKE_CONFIRM": "0",
+            }
+        )
+        self.assertEqual(returncode, 0, output)
+        self.assertFalse(self.bin_path.exists())
+        self.assertFalse(self.theme_file.exists())
+        self.assertFalse(self.config_file.exists())
+
+    def test_shell_scripts_parse(self) -> None:
+        for relative in ("install.sh", "uninstall.sh", "hooks/theme-set.d/50-telegram-theme"):
+            result = subprocess.run(
+                ["bash", "-n", str(ROOT / relative)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, f"{relative}: {result.stderr}")
 
 
 if __name__ == "__main__":
