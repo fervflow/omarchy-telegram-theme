@@ -23,6 +23,16 @@ itself within a second and a fresh launch reads the same file.
 Works with light and dark Omarchy themes, including Tokyo Night, Catppuccin,
 Kanagawa, Everforest, user overlays and cloned themes.
 
+## Screenshots
+
+<p align="center">
+  <a href="assets/screenshots/telegram-tokyo-night.webp"><img src="assets/screenshots/telegram-tokyo-night.webp" alt="Telegram Desktop using the Tokyo Night Omarchy theme" width="32%"></a>
+  <a href="assets/screenshots/telegram-kanagawa.webp"><img src="assets/screenshots/telegram-kanagawa.webp" alt="Telegram Desktop using the Kanagawa Omarchy theme" width="32%"></a>
+  <a href="assets/screenshots/telegram-rose-pine.webp"><img src="assets/screenshots/telegram-rose-pine.webp" alt="Telegram Desktop using the Rose Pine Omarchy theme" width="32%"></a>
+</p>
+
+<p align="center"><sub>Tokyo Night · Kanagawa · Rose Pine — avatars, chat names and message text blurred for privacy.</sub></p>
+
 ## Installation
 
 **Requirements**
