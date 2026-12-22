@@ -1,5 +1,7 @@
 # Omarchy Telegram Theme
 
+**A Telegram Desktop theme that syncs live with your active Omarchy Linux theme.**
+
 Keep the native **Telegram Desktop** app on Linux in step with the active
 [Omarchy](https://omarchy.org/) colour theme, without restarting Telegram and
 without touching its `tdata` database.
@@ -18,7 +20,10 @@ itself within a second and a fresh launch reads the same file.
         └──> ~/.local/state/omarchy-telegram/Omarchy.tdesktop-palette  <── Telegram's file watcher
 ```
 
-## Quick start
+Works with light and dark Omarchy themes, including Tokyo Night, Catppuccin,
+Kanagawa, Everforest, user overlays and cloned themes.
+
+## Installation
 
 **Requirements**
 
@@ -96,7 +101,7 @@ omarchy-telegram-theme --verify
 # OK: Telegram (pid 12345) is watching ... (inode 1024497)
 ```
 
-### 4. Use it
+## Usage
 
 ```bash
 omarchy theme set tokyo-day     # Telegram follows, live
@@ -106,23 +111,25 @@ omarchy theme set catppuccin   # and back
 The Telegram import is the only manual step. From then on every Omarchy theme
 switch updates a running Telegram.
 
-## Reconfiguring, updating and uninstalling
+## Reconfiguring and updating
 
 - **Reconfigure or change options:** run `./install.sh` again and choose
   *Install / reconfigure* (shown as *Reconfigure / update* once installed).
   Existing choices are preselected and only changed files/settings are written.
 - **Update after `git pull`:** run `./install.sh` again. Your settings are
   preserved.
-- **Uninstall:** run `./install.sh` and choose *Uninstall*, or use the
-  standalone script:
 
-  ```bash
-  ./uninstall.sh            # remove hook + command, keep theme file and settings
-  ./uninstall.sh --purge    # also remove generated theme, settings and cache
-  ```
+## Uninstall
 
-  Select another theme in Telegram before `--purge`, otherwise Telegram keeps
-  pointing at a file that no longer exists (harmless, but the colours stick).
+Run `./install.sh` and choose *Uninstall*, or use the standalone script:
+
+```bash
+./uninstall.sh            # remove hook + command, keep theme file and settings
+./uninstall.sh --purge    # also remove generated theme, settings and cache
+```
+
+Select another theme in Telegram before `--purge`, otherwise Telegram keeps
+pointing at a file that no longer exists (harmless, but the colours stick).
 
 ## Installer options
 
@@ -270,7 +277,7 @@ install.sh, uninstall.sh
 tests/run.py
 ```
 
-## Licence
+## License
 
 GPL-3.0-or-later. The vendored palette templates come from
 [telegramdesktop/tdesktop](https://github.com/telegramdesktop/tdesktop) v7.3.2
